@@ -40,7 +40,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             tools/history.py
@@ -95,10 +95,11 @@ jobs:
           du -sh site
 
       - if: steps.build.outputs.deploy == '1'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: site
+          include-hidden-files: true # keeps .nojekyll (v4 and later drop dotfiles by default)
 
       - id: deploy
         if: steps.build.outputs.deploy == '1'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
