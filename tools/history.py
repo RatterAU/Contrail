@@ -316,6 +316,15 @@ def callsign_routes(flights):
             for cs, pairs in seen.items() if any(n >= 2 for n in pairs.values())}
 
 
+def callsign_line(h, r):
+    """One flight for the by-callsign search index: callsign, hex, from, departed, to, arrived (the full row, with its
+    trace refs, stays in the aircraft's own shard). None for a callsign that can't be a file-name prefix."""
+    cs = r[0]
+    if not cs or not cs.isalnum() or not cs.isascii():
+        return None
+    return cs[:4], "\t".join((cs, h, r[1], r[2], r[3], r[4])) + "\n"
+
+
 def cmd_shards(days_dir, site_dir):
     files = sorted(f for f in os.listdir(days_dir) if f.endswith(".tsv.gz"))[-DAYS:]
     by_hex = defaultdict(list)
@@ -327,12 +336,15 @@ def cmd_shards(days_dir, site_dir):
     stale_dropped(by_hex)
     days = {(datetime.date.fromisoformat(f[:10]) - datetime.date(1970, 1, 1)).days for f in files}
     shards = defaultdict(list)
+    by_call = defaultdict(list)
     flights = []
     for h, rows in by_hex.items():
         for r in incomplete_dropped(merge(sorted(rows, key=lambda r: minutes(r[2]))), days):
             # hex callsign from departed to arrived traces scheduled-from scheduled-to
             shards[h[:4]].append("\t".join((h, *r)) + "\n")
             flights.append(r)
+            if (c := callsign_line(h, r)):
+                by_call[c[0]].append(c[1])
     # Seen routes by callsign, one file per first four characters (site/r/QLK1.txt): callsign from to times-seen.
     by_prefix = defaultdict(list)
     for cs, routes in callsign_routes(flights).items():
@@ -342,11 +354,16 @@ def cmd_shards(days_dir, site_dir):
     for k, lines in by_prefix.items():
         with open(os.path.join(site_dir, "r", k + ".txt"), "w", encoding="utf-8") as fh:
             fh.writelines(sorted(lines))
+    # Every flight by callsign, so a flight number can be searched after it landed (site/c/QFA1.txt).
+    os.makedirs(os.path.join(site_dir, "c"), exist_ok=True)
+    for k, lines in by_call.items():
+        with open(os.path.join(site_dir, "c", k + ".txt"), "w", encoding="utf-8") as fh:
+            fh.writelines(sorted(lines))
     os.makedirs(os.path.join(site_dir, "h"), exist_ok=True)
     for k, lines in shards.items():
         with open(os.path.join(site_dir, "h", k + ".txt"), "w", encoding="utf-8") as fh:
             fh.writelines(sorted(lines))
-    print(f"{len(files)} days, {len(by_hex)} aircraft, {len(shards)} shards, {len(by_prefix)} route files", file=sys.stderr)
+    print(f"{len(files)} days, {len(by_hex)} aircraft, {len(shards)} shards, {len(by_prefix)} route files, {len(by_call)} callsign files", file=sys.stderr)
 
 
 if __name__ == "__main__":
@@ -430,6 +447,9 @@ if __name__ == "__main__":
         # Seen routes by callsign: twice or more, most flown first; once is a one-off, and a circuit isn't a route.
         f = [("QLK1984", "YPAD", "1", "YBBN", "2")] * 3 + [("QLK1984", "YPAD", "", "YBCS", "")] + [("QLK1984", "YSSY", "", "YBBN", "")] * 2 + [("YNK", "YPPF", "", "YPPF", "")] * 5
         assert callsign_routes(f) == {"QLK1984": [("YPAD", "YBBN", 3), ("YSSY", "YBBN", 2)]}
+        # Search index: keyed by the first four characters, carrying hex and both ends; no callsign, no line.
+        assert callsign_line("7c6dde", ("QFA123", "YPAD", "10", "YSSY", "20", "t", "", "")) == ("QFA1", "QFA123\t7c6dde\tYPAD\t10\tYSSY\t20\n")
+        assert callsign_line("7c6dde", ("", "YPAD", "10", "YSSY", "20")) is None
         # Trace refs: the part holding the bytes, or none when they straddle two parts.
         parts = [("aa", 1000), ("ab", 1000)]
         assert part_ref("v2026.10.26-planes-readsb-prod-0", parts, 1500, 100) == "20261026.0.ab.500.100"
